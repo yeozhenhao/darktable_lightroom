@@ -6,6 +6,8 @@ It is a sibling command-line binary to `darktable-cli`, linking `libdarktable`
 directly, so it gets real module introspection, the in-process pixelpipe, and
 native styles/history — no XMP hand-editing or SQL injection.
 
+For a live darkroom window, see [Review a RAW folder with Codex](#review-a-raw-folder-with-codex).
+
 ## Building
 
 `darktable-mcp` is built by default (CMake option `USE_MCP`, default `ON`,
@@ -93,6 +95,84 @@ stderr), so a client can speak the protocol cleanly.
 
 > darktable takes a PID lock on `library.db`/`data.db`, so catalog mode must run
 > while the GUI is **not** holding that library (or against a copy).
+
+## Review a RAW folder with Codex
+
+The companion stdio server `review.py` uses `review.lua` in the darktable
+window. Run it from this checkout with Python 3.10+ and a Lua-enabled
+darktable (tested with 5.8.0). It uses only the Python standard library.
+The GUI owns the catalog and renders the previews. Codex supplies the visual
+judgment and chooses the edits. Paths and JPEG previews go to your MCP
+client and its model, so choose a folder you are comfortable sharing.
+
+Add the following to [`~/.codex/config.toml`](https://developers.openai.com/codex/config-reference/)
+using absolute paths. Omit `--darktable` if the GUI executable is on your
+PATH. If upgrading, remove `--folder` and its path and restart both the
+review window and Codex.
+
+```toml
+[mcp_servers.darktable_review]
+command = "python"
+args = [
+  "C:/src/darktable/src/mcp/review.py",
+  "--darktable", "C:/Program Files/darktable/bin/darktable.exe"
+]
+tool_timeout_sec = 150
+```
+
+Ask Codex to run `list_raws` to open or connect to the review window.
+In lighttable, import the shoot if needed and select **one folder or film
+roll** in the collections panel. Then try this prompt.
+
+> Use darktable_review to list the selected folder and review every RAW,
+> one at a time. Score each preview on all seven dimensions. Make up to two
+> edits per photo when useful. Finish each photo and report the before and
+> best scores out of five, the stars and any PNG paths.
+
+The default review profile is `~/.darktable-review`. The server starts
+darktable with XMP writing enabled on import. Darktable can create or update
+sidecars beside the RAW for the original and each virtual copy. The RAW
+files stay in place and their contents are unchanged. The window stays
+open when the server stops.
+
+To use an existing catalog, start its GUI with the bridge loaded, for example
+`darktable --configdir /path/to/profile --conf "write_sidecar_files=on import" --luacmd "dofile('/path/to/src/mcp/review.lua')"`.
+Replace the `--darktable` pair in the configuration with
+`"--attach", "--configdir", "/path/to/profile"`. Use one client per window
+and let each review finish before changing the selection or editing sliders
+by hand. The server checks the winning sidecar for the saved star rating.
+
+1. `list_raws` reads the current folder from lighttable each time. It lists
+   all RAW files directly inside that folder, excluding symlinks and
+   subfolders, even if other filters hide some photos. Use `offset` for pages
+   after the first 100. Call it again after switching folders.
+2. `preview_photo` takes a listed `filename`. It opens the photo, importing it
+   as needed, and returns its `imgid`, current settings and a JPEG preview
+   with a maximum long edge of 1280 pixels. Assess fine detail only at that
+   resolution.
+3. `review_photo` takes the `filename`, current `imgid`, a visual `note` and
+   seven `scores` from 0 to 5 in tenths. Rate `overall` independently of
+   `technical_quality`, `composition`, `lighting`, `color_harmony`,
+   `depth_of_field` and `content`. Decimal scores, notes and the edit count
+   for each file last for this server session.
+4. Include `adjustments` to edit a virtual copy and get a new preview to
+   score. Use absolute values for `exposure_ev` and fractions for `contrast`,
+   `vibrance`, `saturation`, `shadows` and `highlights`. The last two adjust
+   brilliance. Each photo allows two edit attempts per session. A failed
+   render may already have created a copy, so check the window before retrying.
+5. Omit `adjustments` to finish, even if no edits were needed. The window
+   shows the version with the best overall score, preferring the earliest
+   on a tie. Only the winner's rating is replaced, even if the original wins.
+   The reply includes all passes, the stars, the XMP path and any PNG path.
+
+The server rounds the winning score down to whole stars. For example,
+3.0 through 3.9 get three stars, 4.0 through 4.9 get four, and 5.0 gets five.
+If the score is **above 4.0**, it also exports the winning version as a PNG to
+`~/Pictures/darktable` (`%USERPROFILE%\Pictures\darktable` on Windows).
+An existing `photo.png` is preserved by using `photo_01.png`, then
+`photo_02.png` and so on.
+
+Run the workflow tests with `python src/tests/test_mcp_review.py`.
 
 ## Connecting to Claude
 
@@ -423,4 +503,5 @@ handler is ignored with a warning on stderr.
   clears that history again before the request returns.
 - **A crash mid-request can strand a scratch row**, since cleanup runs when the
   request finishes. It shows up as an unexpected image in the catalog.
-- Not included: driving a live/open darktable GUI (this is a background worker).
+- The compiled server is headless. The [review companion](#review-a-raw-folder-with-codex)
+  controls a live GUI.

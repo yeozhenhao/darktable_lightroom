@@ -69,7 +69,11 @@ changes (where available).
 
 ## Other Changes
 
-- N/A
+- A companion MCP server lets Codex review RAW photos in the folder
+  selected in lighttable and try up to two edits per photo on virtual
+  copies. It saves the winning version's edits and star rating in XMP.
+  If that version scores above 4.0 out of 5, it also exports a PNG to
+  `~/Pictures/darktable`.
 
 ## Bug Fixes
 
